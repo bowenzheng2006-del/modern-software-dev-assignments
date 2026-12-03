@@ -1,3 +1,6 @@
+import pytest
+
+
 def test_create_list_and_patch_notes(client):
     payload = {"title": "Test", "content": "Hello world"}
     r = client.post("/notes/", json=payload)
@@ -21,5 +24,50 @@ def test_create_list_and_patch_notes(client):
     assert r.status_code == 200
     patched = r.json()
     assert patched["title"] == "Updated"
+
+
+def create_notes(client, titles):
+    ids = {}
+    for title in titles:
+        response = client.post("/notes/", json={"title": title, "content": "Test content"})
+        assert response.status_code == 201, response.text
+        ids[title] = response.json()["id"]
+    return ids
+
+
+def test_list_notes_default_pagination(client):
+    ids = create_notes(client, [f"Note {index}" for index in range(51)])
+
+    response = client.get("/notes/", params={"sort": "-id"})
+
+    assert response.status_code == 200, response.text
+    assert [note["id"] for note in response.json()] == sorted(ids.values(), reverse=True)[:50]
+
+
+@pytest.mark.parametrize(
+    ("params", "expected_titles"),
+    [
+        pytest.param({"sort": "title", "skip": 2}, ["Charlie", "Delta", "Echo"], id="skip"),
+        pytest.param({"sort": "title", "limit": 2}, ["Alpha", "Bravo"], id="limit"),
+        pytest.param(
+            {"sort": "title"}, ["Alpha", "Bravo", "Charlie", "Delta", "Echo"], id="ascending"
+        ),
+        pytest.param(
+            {"sort": "-title"}, ["Echo", "Delta", "Charlie", "Bravo", "Alpha"], id="descending"
+        ),
+        pytest.param(
+            {"sort": "-title", "skip": 1, "limit": 2},
+            ["Delta", "Charlie"],
+            id="descending-with-pagination",
+        ),
+    ],
+)
+def test_list_notes_pagination_and_sorting(client, params, expected_titles):
+    ids = create_notes(client, ["Charlie", "Alpha", "Echo", "Bravo", "Delta"])
+
+    response = client.get("/notes/", params=params)
+
+    assert response.status_code == 200, response.text
+    assert [note["id"] for note in response.json()] == [ids[title] for title in expected_titles]
 
 

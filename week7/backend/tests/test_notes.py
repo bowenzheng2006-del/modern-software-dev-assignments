@@ -1,4 +1,9 @@
+from contextlib import contextmanager
+from datetime import datetime
+
 import pytest
+from backend.app.db import get_db
+from backend.app.models import Note
 
 
 def test_create_list_and_patch_notes(client):
@@ -44,6 +49,28 @@ def test_list_notes_default_pagination(client):
     assert [note["id"] for note in response.json()] == sorted(ids.values(), reverse=True)[:50]
 
 
+def test_list_notes_default_sort_is_newest_first(client):
+    ids = create_notes(client, ["Middle", "Newest", "Oldest"])
+
+    # The timestamp order differs from both ascending and descending ID order.
+    with contextmanager(client.app.dependency_overrides[get_db])() as session:
+        session.get(Note, ids["Middle"]).created_at = datetime(2025, 1, 2)
+        session.get(Note, ids["Newest"]).created_at = datetime(2025, 1, 3)
+        session.get(Note, ids["Oldest"]).created_at = datetime(2025, 1, 1)
+
+    response = client.get("/notes/")
+
+    assert response.status_code == 200, response.text
+    assert [note["id"] for note in response.json()] == [ids["Newest"], ids["Middle"], ids["Oldest"]]
+
+
+def test_list_notes_empty_page(client):
+    response = client.get("/notes/", params={"skip": 0, "limit": 2})
+
+    assert response.status_code == 200, response.text
+    assert response.json() == []
+
+
 @pytest.mark.parametrize(
     ("params", "expected_titles"),
     [
@@ -59,6 +86,12 @@ def test_list_notes_default_pagination(client):
             {"sort": "-title", "skip": 1, "limit": 2},
             ["Delta", "Charlie"],
             id="descending-with-pagination",
+        ),
+        pytest.param({"sort": "title", "skip": 6}, [], id="skip-past-end"),
+        pytest.param(
+            {"sort": "title", "limit": 6},
+            ["Alpha", "Bravo", "Charlie", "Delta", "Echo"],
+            id="limit-exceeds-record-count",
         ),
     ],
 )
